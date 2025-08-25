@@ -9,6 +9,9 @@ struct sleeplock;
 struct stat;
 struct superblock;
 
+uint64 kcollect_freemem(void);
+uint64 collect_nproc(void);
+
 // bio.c
 void            binit(void);
 struct buf*     bread(uint, uint);
