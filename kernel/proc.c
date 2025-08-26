@@ -127,6 +127,16 @@ found:
     return 0;
   }
 
+  // 新增部分开始: 分配 USYSCALL 共享页面
+  if((p->usyscall_page = (struct usyscall *)kalloc()) == 0){
+    kfree(p->trapframe);  // 先释放trapframe
+    freeproc(p);         // 再调用freeproc进行其他清理
+    release(&p->lock);
+    return 0;
+  }
+
+  p->usyscall_page->pid = p->pid;
+
   // An empty user page table.
   p->pagetable = proc_pagetable(p);
   if(p->pagetable == 0){
@@ -134,6 +144,7 @@ found:
     release(&p->lock);
     return 0;
   }
+  
 
   // Set up new context to start executing at forkret,
   // which returns to user space.
@@ -150,6 +161,10 @@ found:
 static void
 freeproc(struct proc *p)
 {
+  if(p->usyscall_page)
+    kfree((void*)p->usyscall_page);
+  p->usyscall_page = 0;
+
   if(p->trapframe)
     kfree((void*)p->trapframe);
   p->trapframe = 0;
@@ -196,6 +211,15 @@ proc_pagetable(struct proc *p)
     return 0;
   }
 
+  // 映射USYSCALL共享页
+  if(mappages(pagetable, USYSCALL, PGSIZE,
+              (uint64)(p->usyscall_page), PTE_R | PTE_U) < 0){
+    uvmunmap(pagetable, TRAMPOLINE, 1, 0);
+    uvmunmap(pagetable, TRAPFRAME, 1, 0);
+    uvmfree(pagetable, 0);
+    return 0;
+  }
+
   return pagetable;
 }
 
@@ -206,6 +230,7 @@ proc_freepagetable(pagetable_t pagetable, uint64 sz)
 {
   uvmunmap(pagetable, TRAMPOLINE, 1, 0);
   uvmunmap(pagetable, TRAPFRAME, 1, 0);
+  uvmunmap(pagetable, USYSCALL, 1, 0);
   uvmfree(pagetable, sz);
 }
 

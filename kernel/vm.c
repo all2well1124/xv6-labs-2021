@@ -432,3 +432,37 @@ copyinstr(pagetable_t pagetable, char *dst, uint64 srcva, uint64 max)
     return -1;
   }
 }
+
+// 辅助递归函数，实际执行打印
+void
+_vmprint(pagetable_t pagetable, int level)
+{
+  // 遍历页表的每一项
+  for(int i = 0; i < 512; i++){
+    pte_t pte = pagetable[i];
+
+    // 只打印有效的PTE
+    if(pte & PTE_V){
+      // 根据层级打印缩进
+      for(int j = 0; j < level; j++){
+        printf(".. ");
+      }
+
+      // 打印PTE信息
+      printf("%d: pte %p pa %p\n", i, pte, PTE2PA(pte));
+
+      // 如果这是指向下级页表的PTE，递归打印
+      if((pte & (PTE_R|PTE_W|PTE_X)) == 0){
+        _vmprint((pagetable_t)PTE2PA(pte), level + 1);
+      }
+    }
+  }
+}
+
+// 主打印函数
+void
+vmprint(pagetable_t pagetable)
+{
+  printf("page table %p\n", pagetable);
+  _vmprint(pagetable, 1);  // 从第1级开始打印
+}
