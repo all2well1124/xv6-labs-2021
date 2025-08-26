@@ -105,4 +105,10 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+ 
+  int alarm_interval;         // 警报间隔（单位：ticks）
+  void (*alarm_handler)();    // 用户态处理函数地址
+  int alarm_ticks;            // 剩余ticks计数
+  int alarm_ontrap;           // 防止重入标志（0=可用，1=处理中）
+  struct trapframe *alarm_tf; // 保存的寄存器状态
 };

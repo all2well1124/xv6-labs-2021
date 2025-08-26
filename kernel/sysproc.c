@@ -70,6 +70,7 @@ sys_sleep(void)
     sleep(&ticks, &tickslock);
   }
   release(&tickslock);
+  backtrace();
   return 0;
 }
 
@@ -94,4 +95,39 @@ sys_uptime(void)
   xticks = ticks;
   release(&tickslock);
   return xticks;
+} 
+
+uint64 sys_sigalarm(void) {
+  int interval;
+  uint64 handler;
+
+  // 获取参数
+  if (argint(0, &interval) < 0 || argaddr(1, &handler) < 0)
+    return -1;
+
+  // 设置进程警报参数
+  struct proc *p = myproc();
+  p->alarm_interval = interval;
+  p->alarm_handler = (void(*)())handler;
+  p->alarm_ticks = interval; // 重置计数器
+
+  return 0;
+}
+
+uint64 sys_sigreturn(void) {
+  struct proc *p = myproc();
+
+  // 检查是否有保存的状态
+  if (p->alarm_tf == 0)
+    return -1;
+
+  // 1. 恢复所有寄存器状态
+  *p->trapframe = *p->alarm_tf;
+
+  // 2. 释放内存并清除标志
+  kfree(p->alarm_tf);
+  p->alarm_tf = 0;
+  p->alarm_ontrap = 0;
+
+  return 0;
 }

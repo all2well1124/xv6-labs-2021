@@ -31,54 +31,61 @@ trapinithart(void)
 
 //
 // handle an interrupt, exception, or system call from user space.
-// called from trampoline.S
-//
-void
-usertrap(void)
-{
-  int which_dev = 0;
+// called from trampoline
 
+
+void usertrap(void)
+{
+  int which_dev;
+  struct proc *p = myproc(); // 只声明一次
+
+  // 1. 检查 trap 来源
   if((r_sstatus() & SSTATUS_SPP) != 0)
     panic("usertrap: not from user mode");
 
-  // send interrupts and exceptions to kerneltrap(),
-  // since we're now in the kernel.
+  // 2. 设置内核 trap 处理
   w_stvec((uint64)kernelvec);
 
-  struct proc *p = myproc();
-  
-  // save user program counter.
+  // 3. 保存用户程序计数器
   p->trapframe->epc = r_sepc();
-  
-  if(r_scause() == 8){
-    // system call
 
+  // 4. 处理 trap 原因
+  if(r_scause() == 8){
+    // 系统调用
     if(p->killed)
       exit(-1);
-
-    // sepc points to the ecall instruction,
-    // but we want to return to the next instruction.
     p->trapframe->epc += 4;
-
-    // an interrupt will change sstatus &c registers,
-    // so don't enable until done with those registers.
     intr_on();
-
     syscall();
   } else if((which_dev = devintr()) != 0){
-    // ok
+    // 设备中断
+    if(which_dev == 2) {  // 时钟中断
+      if(p->alarm_interval > 0 && p->alarm_ontrap == 0) {
+        if(--p->alarm_ticks <= 0) {
+          // 保存寄存器状态
+          if((p->alarm_tf = (struct trapframe*)kalloc()) == 0) {
+            panic("usertrap: kalloc failed");
+          }
+          *p->alarm_tf = *p->trapframe;
+
+          // 跳转到处理函数
+          p->trapframe->epc = (uint64)p->alarm_handler;
+          p->alarm_ticks = p->alarm_interval;
+          p->alarm_ontrap = 1;
+        }
+      }
+      yield();
+    }
   } else {
+    // 其他异常
     printf("usertrap(): unexpected scause %p pid=%d\n", r_scause(), p->pid);
     printf("            sepc=%p stval=%p\n", r_sepc(), r_stval());
     p->killed = 1;
   }
 
+  // 5. 进程终止检查
   if(p->killed)
     exit(-1);
-
-  // give up the CPU if this is a timer interrupt.
-  if(which_dev == 2)
-    yield();
 
   usertrapret();
 }
