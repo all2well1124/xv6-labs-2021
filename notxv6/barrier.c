@@ -30,6 +30,20 @@ barrier()
   // Block until all threads have called barrier() and
   // then increment bstate.round.
   //
+  pthread_mutex_lock(&bstate.barrier_mutex); // 加锁保护共享状态
+  bstate.nthread++; // 当前线程到达，计数加1
+
+  if (bstate.nthread < nthread) {
+    // 不是最后一个线程，在此等待
+    pthread_cond_wait(&bstate.barrier_cond, &bstate.barrier_mutex);
+  }
+  else {
+    // 是最后一个到达的线程
+    bstate.round++;       // 进入下一轮
+    bstate.nthread = 0;   // 重置到达线程数，为下一轮做准备
+    pthread_cond_broadcast(&bstate.barrier_cond); // 唤醒所有等待的线程
+  }
+  pthread_mutex_unlock(&bstate.barrier_mutex); // 释放锁
   
 }
 

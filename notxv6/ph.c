@@ -8,6 +8,8 @@
 #define NBUCKET 5
 #define NKEYS 100000
 
+pthread_mutex_t locks[NBUCKET]; // 声明一个互斥锁数组
+
 struct entry {
   int key;
   int value;
@@ -36,25 +38,26 @@ insert(int key, int value, struct entry **p, struct entry *n)
   *p = e;
 }
 
-static 
+static
 void put(int key, int value)
 {
   int i = key % NBUCKET;
-
   // is the key already present?
-  struct entry *e = 0;
+  struct entry* e = 0;
+  // 在遍历链表前就先加锁，保护整个桶
+  pthread_mutex_lock(&locks[i]); // <--- 加锁
   for (e = table[i]; e != 0; e = e->next) {
-    if (e->key == key)
-      break;
+    if (e->key == key) break;
   }
-  if(e){
+  if (e) {
     // update the existing key.
     e->value = value;
-  } else {
+  }
+  else {
     // the new is new.
     insert(key, value, &table[i], table[i]);
   }
-
+  pthread_mutex_unlock(&locks[i]); // <--- 解锁
 }
 
 static struct entry*
@@ -112,6 +115,11 @@ main(int argc, char *argv[])
   }
   nthread = atoi(argv[1]);
   tha = malloc(sizeof(pthread_t) * nthread);
+  
+  for (int i = 0; i < NBUCKET; i++) {
+    pthread_mutex_init(&locks[i], NULL);
+  }  // 初始化锁
+
   srandom(0);
   assert(NKEYS % nthread == 0);
   for (int i = 0; i < NKEYS; i++) {
@@ -147,4 +155,12 @@ main(int argc, char *argv[])
 
   printf("%d gets, %.3f seconds, %.0f gets/second\n",
          NKEYS*nthread, t1 - t0, (NKEYS*nthread) / (t1 - t0));
+
+  // 在程序结束时销毁锁
+  for (int i = 0; i < NBUCKET; i++) {
+    pthread_mutex_destroy(&locks[i]);
+  }
+
+  free(tha); // 记得释放分配的内存
+  return 0;
 }

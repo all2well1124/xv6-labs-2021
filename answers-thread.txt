@@ -1,0 +1,45 @@
+Lab: Multithreading
+
+Uthread
+ Q1: 解释 context 结构体保存的寄存器
+context 保存了 ra（返回地址）、sp（栈指针）和s0-s11（被调用者保存寄存器）。这些寄存器需要保存，因为线程切换后要恢复执行点。
+
+Q2: thread_switch 如何工作？
+thread_switch先保存当前线程的寄存器到 old->context，再从 new->context 加载寄存器。关键步骤：
+- sd ra, 0(a0)：保存返回地址
+- ld sp, 8(a1)：恢复新线程的栈指针
+- ret`：跳转到 ra 指向的地址
+
+ Using threads
+ Q1: 为什么 ph.c 会丢失键？
+因为 insert 不是原子操作，两个线程可能同时修改同一个桶，导致链表损坏。
+
+ Q2: 全局锁的性能影响
+单锁版本比无锁慢 2 倍，因为所有线程串行化。优化为每个桶一个锁后，性能接近无锁版本.
+
+Q3：为什么 2 个线程会丢失键？
+事件序列（2 个线程）：
+1. T1 和 T2 同时向同一个桶插入键。
+2. T1 分配 e1 并设置 key 和 value，但在执行 e1->next = head 前被中断。
+3. T2 完成插入，将 e2 设为新头节点（head = e2）。
+4. T1 恢复后，将 e1->next 设为 e2，然后更新 head = e1。
+5. 最终链表为 e1 -> e2 -> (原链表)，但原链表的节点（如 A -> B）被丢弃，导致键丢失。
+
+根本原因：
+- insert 不是原子操作，多个线程可能同时修改链表头。
+- 如果没有锁，head = e 和 e->next = head 的执行顺序可能交叉，导致链表断裂。
+
+Barrier
+Q1: 如何保证所有线程同步？
+ barrier()` 使用 `nthread` 计数到达屏障的线程数。当所有线程到达后，`pthread_cond_broadcast` 唤醒所有线程。
+
+Q2: 没有 `broadcast` 会怎样？
+部分线程会永久阻塞，因为 `pthread_cond_signal` 只唤醒一个线程。
+
+测试结果
+$ make grade
+...
+uthread: OK
+ph_safe: OK
+ph_fast: OK
+barrier: OK
