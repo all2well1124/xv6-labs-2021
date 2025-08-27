@@ -23,7 +23,7 @@ main()
     if(cc <= 0)
       break;
     blocks++;
-    if (blocks % 100 == 0)
+    if (blocks % 1000 == 0)
       printf(".");
   }
 

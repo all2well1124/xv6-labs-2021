@@ -375,56 +375,88 @@ iunlockput(struct inode *ip)
 // Return the disk block address of the nth block in inode ip.
 // If there is no such block, bmap allocates one.
 static uint
-bmap(struct inode *ip, uint bn)
+bmap(struct inode* ip, uint bn)
 {
-  uint addr, *a;
-  struct buf *bp;
+  uint addr, * a;
+  struct buf* bp;
 
-  if(bn < NDIRECT){
-    if((addr = ip->addrs[bn]) == 0)
+  // 直接块
+  if (bn < NDIRECT) {
+    if ((addr = ip->addrs[bn]) == 0)
       ip->addrs[bn] = addr = balloc(ip->dev);
     return addr;
   }
   bn -= NDIRECT;
 
-  if(bn < NINDIRECT){
-    // Load indirect block, allocating if necessary.
-    if((addr = ip->addrs[NDIRECT]) == 0)
+  // 单重间接
+  if (bn < NINDIRECT) {
+    if ((addr = ip->addrs[NDIRECT]) == 0)
       ip->addrs[NDIRECT] = addr = balloc(ip->dev);
     bp = bread(ip->dev, addr);
     a = (uint*)bp->data;
-    if((addr = a[bn]) == 0){
+    if ((addr = a[bn]) == 0) {
       a[bn] = addr = balloc(ip->dev);
       log_write(bp);
     }
     brelse(bp);
     return addr;
   }
+  bn -= NINDIRECT;
 
-  panic("bmap: out of range");
+  // 双重间接：先在双重间接块里选一个“单重间接块”，再在该块里选数据块
+  if (bn >= NINDIRECT * NINDIRECT)
+    panic("bmap: out of range");
+
+  // 双重间接块本身
+  if ((addr = ip->addrs[NDIRECT + 1]) == 0)
+    ip->addrs[NDIRECT + 1] = addr = balloc(ip->dev);
+
+  // 第一级：找到（或分配）一个“单重间接块”
+  bp = bread(ip->dev, addr);
+  a = (uint*)bp->data;
+  uint idx1 = bn / NINDIRECT;   // 选第几个单重间接块
+  uint idx2 = bn % NINDIRECT;   // 在该单重间接块里的索引
+  if ((addr = a[idx1]) == 0) {
+    a[idx1] = addr = balloc(ip->dev);
+    log_write(bp);
+  }
+  brelse(bp);
+
+  // 第二级：进入该单重间接块，找到（或分配）真正的数据块
+  bp = bread(ip->dev, addr);
+  a = (uint*)bp->data;
+  if ((addr = a[idx2]) == 0) {
+    a[idx2] = addr = balloc(ip->dev);
+    log_write(bp);
+  }
+  brelse(bp);
+
+  return addr;
 }
 
 // Truncate inode (discard contents).
 // Caller must hold ip->lock.
 void
-itrunc(struct inode *ip)
+itrunc(struct inode* ip)
 {
   int i, j;
-  struct buf *bp;
-  uint *a;
+  struct buf* bp, * bp2;
+  uint* a, * a2;
 
-  for(i = 0; i < NDIRECT; i++){
-    if(ip->addrs[i]){
+  // 释放直接块
+  for (i = 0; i < NDIRECT; i++) {
+    if (ip->addrs[i]) {
       bfree(ip->dev, ip->addrs[i]);
       ip->addrs[i] = 0;
     }
   }
 
-  if(ip->addrs[NDIRECT]){
+  // 释放单重间接块及其指向的数据块
+  if (ip->addrs[NDIRECT]) {
     bp = bread(ip->dev, ip->addrs[NDIRECT]);
     a = (uint*)bp->data;
-    for(j = 0; j < NINDIRECT; j++){
-      if(a[j])
+    for (j = 0; j < NINDIRECT; j++) {
+      if (a[j])
         bfree(ip->dev, a[j]);
     }
     brelse(bp);
@@ -432,10 +464,30 @@ itrunc(struct inode *ip)
     ip->addrs[NDIRECT] = 0;
   }
 
+  // 释放双重间接：先逐个释放“单重间接块”中的数据块，再释放这些单重间接块本身，最后释放双重间接块
+  if (ip->addrs[NDIRECT + 1]) {
+    bp = bread(ip->dev, ip->addrs[NDIRECT + 1]);
+    a = (uint*)bp->data;
+    for (i = 0; i < NINDIRECT; i++) {
+      if (a[i]) {
+        bp2 = bread(ip->dev, a[i]);
+        a2 = (uint*)bp2->data;
+        for (j = 0; j < NINDIRECT; j++) {
+          if (a2[j])
+            bfree(ip->dev, a2[j]);
+        }
+        brelse(bp2);
+        bfree(ip->dev, a[i]);     // 释放这个单重间接块
+      }
+    }
+    brelse(bp);
+    bfree(ip->dev, ip->addrs[NDIRECT + 1]); // 释放双重间接块
+    ip->addrs[NDIRECT + 1] = 0;
+  }
+
   ip->size = 0;
   iupdate(ip);
 }
-
 // Copy stat information from inode.
 // Caller must hold ip->lock.
 void
