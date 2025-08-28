@@ -38,22 +38,21 @@ usertrap(void)
 {
   int which_dev = 0;
 
-  if((r_sstatus() & SSTATUS_SPP) != 0)
+  if ((r_sstatus() & SSTATUS_SPP) != 0)
     panic("usertrap: not from user mode");
 
   // send interrupts and exceptions to kerneltrap(),
   // since we're now in the kernel.
   w_stvec((uint64)kernelvec);
 
-  struct proc *p = myproc();
-  
+  struct proc* p = myproc();
+
   // save user program counter.
   p->trapframe->epc = r_sepc();
-  
-  if(r_scause() == 8){
-    // system call
 
-    if(p->killed)
+  if (r_scause() == 8) {
+    // system call
+    if (p->killed)
       exit(-1);
 
     // sepc points to the ecall instruction,
@@ -65,23 +64,38 @@ usertrap(void)
     intr_on();
 
     syscall();
-  } else if((which_dev = devintr()) != 0){
+
+  }
+  else if (r_scause() == 15) {
+    // store page fault -> likely write to a COW page
+    uint64 va = r_stval();
+    if (va >= p->sz || cowalloc(p->pagetable, PGROUNDDOWN(va)) < 0) {
+      p->killed = 1;
+    }
+
+  }
+  else if ((which_dev = devintr()) != 0) {
     // ok
-  } else {
+
+  }
+  else {
+    // (可选) 你也可以在这里额外判断 r_scause()==13 时置 killed，
+    // 这里保持与原风格一致，只在意外情况打印并置 killed。
     printf("usertrap(): unexpected scause %p pid=%d\n", r_scause(), p->pid);
     printf("            sepc=%p stval=%p\n", r_sepc(), r_stval());
     p->killed = 1;
   }
 
-  if(p->killed)
+  if (p->killed)
     exit(-1);
 
   // give up the CPU if this is a timer interrupt.
-  if(which_dev == 2)
+  if (which_dev == 2)
     yield();
 
   usertrapret();
 }
+
 
 //
 // return to user space
