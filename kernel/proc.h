@@ -1,3 +1,15 @@
+struct vma {
+  uint64 start;
+  uint64 end;
+  int    prot;
+  int    flags;
+  struct file* f;
+  uint64 offset;
+  int    used;
+};
+
+#define NVMA 16
+
 // Saved registers for kernel context switches.
 struct context {
   uint64 ra;
@@ -105,4 +117,6 @@ struct proc {
   struct file *ofile[NOFILE];  // Open files
   struct inode *cwd;           // Current directory
   char name[16];               // Process name (debugging)
+
+  struct vma vmas[NVMA];
 };

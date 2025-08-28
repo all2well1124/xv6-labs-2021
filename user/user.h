@@ -1,6 +1,9 @@
 struct stat;
 struct rtcdate;
 
+void* mmap(void *addr, uint64 length, int prot, int flags, int fd, uint64 offset);
+int   munmap(void *addr, uint64 length);
+
 // system calls
 int fork(void);
 int exit(int) __attribute__((noreturn));

@@ -9,6 +9,11 @@ struct sleeplock;
 struct stat;
 struct superblock;
 
+// mmap.c
+uint64 sys_mmap(void);
+uint64 sys_munmap(void);
+int    do_munmap(struct proc *p, uint64 addr, uint64 len);
+
 // bio.c
 void            binit(void);
 struct buf*     bread(uint, uint);

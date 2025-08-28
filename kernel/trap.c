@@ -5,6 +5,9 @@
 #include "spinlock.h"
 #include "proc.h"
 #include "defs.h"
+#include "sleeplock.h"
+#include "fs.h"
+#include "file.h"
 
 struct spinlock tickslock;
 uint ticks;
@@ -38,22 +41,22 @@ usertrap(void)
 {
   int which_dev = 0;
 
-  if((r_sstatus() & SSTATUS_SPP) != 0)
+  if ((r_sstatus() & SSTATUS_SPP) != 0)
     panic("usertrap: not from user mode");
 
   // send interrupts and exceptions to kerneltrap(),
   // since we're now in the kernel.
   w_stvec((uint64)kernelvec);
 
-  struct proc *p = myproc();
-  
+  struct proc* p = myproc();
+
   // save user program counter.
   p->trapframe->epc = r_sepc();
-  
-  if(r_scause() == 8){
+
+  if (r_scause() == 8) {
     // system call
 
-    if(p->killed)
+    if (p->killed)
       exit(-1);
 
     // sepc points to the ecall instruction,
@@ -65,23 +68,88 @@ usertrap(void)
     intr_on();
 
     syscall();
-  } else if((which_dev = devintr()) != 0){
+
+    // ====== mmap 缺页处理（懒加载）：load page fault(13) / store page fault(15) ======
+  }
+  else if (r_scause() == 13 || r_scause() == 15) {
+    uint64 va = r_stval();
+    uint64 va0 = PGROUNDDOWN(va);
+
+    // 在本进程 VMA 里查找该地址
+    struct vma* v = 0;
+    for (int i = 0; i < NVMA; i++) {
+      if (p->vmas[i].used && va0 >= p->vmas[i].start && va0 < p->vmas[i].end) {
+        v = &p->vmas[i];
+        break;
+      }
+    }
+
+    if (v == 0) {
+      // 不在任何映射范围内：非法访问
+      // 打印一次以便调试（可选）
+      // printf("pagefault: addr=%p not in any VMA, pid=%d\n", va, p->pid);
+      p->killed = 1;
+    }
+    else {
+      // 如果是写异常且该映射不允许写：杀死进程
+      // 这里直接使用位值：PROT_READ=1, PROT_WRITE=2（避免额外包含头文件）
+      if (r_scause() == 15 && ((v->prot & 2) == 0)) {
+        p->killed = 1;
+      }
+      else {
+        // 若该页未映射，则分配物理页并从文件读入（不足一页也简单按整页处理）
+        if (walkaddr(p->pagetable, va0) == 0) {
+          char* mem = kalloc();
+          if (mem == 0) {
+            p->killed = 1;
+          }
+          else {
+            memset(mem, 0, PGSIZE);
+            if (v->f && v->f->ip) {
+              begin_op();
+              ilock(v->f->ip);
+              uint off = v->offset + (va0 - v->start);
+              readi(v->f->ip, 0, (uint64)mem, off, PGSIZE);
+              iunlock(v->f->ip);
+              end_op();
+            }
+            int perm = PTE_U | PTE_V;
+            if (v->prot & 1) perm |= PTE_R;  // PROT_READ
+            if (v->prot & 2) perm |= PTE_W;  // PROT_WRITE
+            if (mappages(p->pagetable, va0, PGSIZE, (uint64)mem, perm) != 0) {
+              kfree(mem);
+              p->killed = 1;
+            }
+          }
+        }
+        else {
+          // 页已存在：若是写异常但页表未设写位，这里不额外处理；
+          // 我们在映射时已按 v->prot 设过权限，正常不会到这里。
+        }
+      }
+    }
+
+  }
+  else if ((which_dev = devintr()) != 0) {
     // ok
-  } else {
+
+  }
+  else {
     printf("usertrap(): unexpected scause %p pid=%d\n", r_scause(), p->pid);
     printf("            sepc=%p stval=%p\n", r_sepc(), r_stval());
     p->killed = 1;
   }
 
-  if(p->killed)
+  if (p->killed)
     exit(-1);
 
   // give up the CPU if this is a timer interrupt.
-  if(which_dev == 2)
+  if (which_dev == 2)
     yield();
 
   usertrapret();
 }
+
 
 //
 // return to user space

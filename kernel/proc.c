@@ -273,16 +273,16 @@ int
 fork(void)
 {
   int i, pid;
-  struct proc *np;
-  struct proc *p = myproc();
+  struct proc* np;
+  struct proc* p = myproc();
 
   // Allocate process.
-  if((np = allocproc()) == 0){
+  if ((np = allocproc()) == 0) {
     return -1;
   }
 
   // Copy user memory from parent to child.
-  if(uvmcopy(p->pagetable, np->pagetable, p->sz) < 0){
+  if (uvmcopy(p->pagetable, np->pagetable, p->sz) < 0) {
     freeproc(np);
     release(&np->lock);
     return -1;
@@ -295,9 +295,30 @@ fork(void)
   // Cause fork to return 0 in the child.
   np->trapframe->a0 = 0;
 
+  // ===== mmap: 复制 VMA 表（仅元数据，不复制物理页）=====
+  // 要求：子进程页故障时各自按需分配并从文件读入，不共享物理页
+  for (i = 0; i < NVMA; i++) {
+    if (p->vmas[i].used) {
+      np->vmas[i] = p->vmas[i];   // 复制区间/权限/偏移等元数据
+      np->vmas[i].used = 1;
+      if (np->vmas[i].f)
+        np->vmas[i].f = filedup(np->vmas[i].f);  // 增加文件引用计数
+    }
+    else {
+      np->vmas[i].used = 0;
+      np->vmas[i].f = 0;
+      np->vmas[i].start = 0;
+      np->vmas[i].end = 0;
+      np->vmas[i].prot = 0;
+      np->vmas[i].flags = 0;
+      np->vmas[i].offset = 0;
+    }
+  }
+  // ===== mmap: VMA 复制结束 =====
+
   // increment reference counts on open file descriptors.
-  for(i = 0; i < NOFILE; i++)
-    if(p->ofile[i])
+  for (i = 0; i < NOFILE; i++)
+    if (p->ofile[i])
       np->ofile[i] = filedup(p->ofile[i]);
   np->cwd = idup(p->cwd);
 
@@ -317,6 +338,7 @@ fork(void)
 
   return pid;
 }
+
 
 // Pass p's abandoned children to init.
 // Caller must hold wait_lock.
@@ -343,6 +365,14 @@ exit(int status)
 
   if(p == initproc)
     panic("init exiting");
+
+  for (int i = 0; i < NVMA; i++) {
+    if (p->vmas[i].used) {
+      uint64 addr = p->vmas[i].start;
+      uint64 len = p->vmas[i].end - p->vmas[i].start;
+      do_munmap(p, addr, len);
+    }
+  }
 
   // Close all open files.
   for(int fd = 0; fd < NOFILE; fd++){
